@@ -191,6 +191,13 @@ fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
     }
 }
 
+/// A shelf card's width: `CARD`, or on a phone as many points as two cards take side by
+/// side across the page, which a fixed width leaves one and a sliver of. The shelf then
+/// moves on two at a time.
+fn card_w(ui: &Ui, gap: f32) -> f32 {
+    if super::shell::is_compact(ui.ctx()) { ((ui.available_width() - gap) / 2.0).floor() } else { CARD }
+}
+
 fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) {
     release_card_row(ui, id, title, cards, acts, false);
 }
@@ -202,10 +209,11 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let w = card_w(ui, 18.0);
+    h_scroll(ui, id, nudge, cards.len(), w, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, w, false, None, acts));
         }
     }).1
 }
@@ -218,7 +226,9 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, strap, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
-    let col_w = (ui.available_width() / 2.6).clamp(300.0, 420.0);
+    // On a phone a column is the page's width: one at 300 points showed the next sticking
+    // out at the edge.
+    let col_w = if super::shell::is_compact(ui.ctx()) { ui.available_width() } else { (ui.available_width() / 2.6).clamp(300.0, 420.0) };
     let tracks: Vec<&Track> = tracks.iter().filter(|t| rows_ctx.shows(t)).collect();
     let mut picked = None;
     let (_, reached_end) = h_scroll(ui, id, nudge, tracks.len().div_ceil(rows.max(1)), col_w, 16.0, |ui| {
@@ -603,11 +613,12 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false))));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let w = card_w(ui, 18.0);
+    h_scroll(ui, id, nudge, cards.len(), w, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, w, is_liked, None, acts));
         }
     });
 }
@@ -1177,8 +1188,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(18.0);
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
-    ui.horizontal_top(|ui| {
-        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable { Sense::click() } else { Sense::hover() });
+    // A phone's width: the cover above the rest rather than beside it, which would leave the
+    // title a word to a line.
+    let compact = app.compact;
+    let header = |ui: &mut Ui| {
+        let side = if compact { (ui.available_width() - 16.0).min(232.0) } else { 232.0 };
+        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(side), if editable { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
@@ -1196,15 +1211,18 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 acts.push(Action::EditPlaylist);
             }
         }
-        ui.add_space(26.0);
+        ui.add_space(if compact { 14.0 } else { 26.0 });
         ui.vertical(|ui| {
             let full = ui.available_width();
-            ui.add_space(24.0);
+            if !compact {
+                ui.add_space(24.0);
+            }
             ui.vertical(|ui| {
                 ui.set_max_width(full.min(760.0));
                 let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
                 ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                let title_px = if compact { look.app.header_title_px.min(30.0) } else { look.app.header_title_px };
+                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, title_px)).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
@@ -1319,9 +1337,14 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
             }
         });
-    });
+    };
+    if compact {
+        ui.vertical(header);
+    } else {
+        ui.horizontal_top(header);
+    }
     ui.add_space(26.0);
-    let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
+    let number =|i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
@@ -2628,6 +2651,20 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut app.high_quality, tr!("settings-high-quality-audio")).changed() {
                 app.backend.set_high_quality(app.high_quality);
             }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-data-saver"), Some(tr!("settings-data-saver-desc")), |ui| {
+            let btn = dropdown_button(ui, app.data_saver.label(), 180.0, tr!("settings-data-saver"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 180.0);
+                for &d in crate::backend::DataSaver::ALL {
+                    if option_row(ui, d.label(), d == app.data_saver).clicked() {
+                        app.data_saver = d;
+                        app.backend.set_data_saver(d);
+                        ui.close();
+                    }
+                }
+            });
         });
         divider(ui);
         stereo_settings(app, ui);

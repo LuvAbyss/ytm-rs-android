@@ -659,6 +659,8 @@ pub struct App {
     keep_screen_on: bool,
     high_quality: bool,
     backup_stream: bool,
+    /// Settings › Sound › Data saver.
+    data_saver: crate::backend::DataSaver,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
     backup_prompt: BackupPrompt,
@@ -978,6 +980,11 @@ pub struct App {
     good_window: Option<String>,
     /// The sidebar is a narrow icon rail.
     sidebar_collapsed: bool,
+    /// A phone-narrow window (see `shell::COMPACT_W`): the sidebar is a drawer over the page,
+    /// the top bar and the player bar have only what fits. Set at the start of each frame.
+    compact: bool,
+    /// The sidebar's drawer is out, in a compact window.
+    drawer_open: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     download_confirmations: dialogs::DownloadConfirmations,
@@ -1038,6 +1045,12 @@ impl App {
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
+        // A phone's on mobile data much of the time: it saves there unless told not to.
+        let data_saver = get("data_saver").map_or(
+            if cfg!(target_os = "android") { crate::backend::DataSaver::Metered } else { crate::backend::DataSaver::Off },
+            |v| crate::backend::DataSaver::from_key(&v),
+        );
+        backend.set_data_saver(data_saver);
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
         crate::listenbrainz::init(backend.data_dir());
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
@@ -1186,6 +1199,7 @@ impl App {
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
             backup_stream,
+            data_saver,
             local_network: get("local_network").is_some_and(|v| v == "1"),
             backup_prompt: BackupPrompt::default(),
             reveal_backup_setting: false,
@@ -1247,6 +1261,8 @@ impl App {
             window_hidden: false,
             good_window: get("window"),
             sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
+            compact: false,
+            drawer_open: false,
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -1832,6 +1848,10 @@ impl App {
     }
 
     fn bar_height(&self) -> f32 {
+        // Two rows there: the song, and the transport under it.
+        if self.compact {
+            return shell::COMPACT_BAR_H;
+        }
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
@@ -2054,6 +2074,12 @@ impl eframe::App for App {
         // (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at the
         // screen's refresh rate" on. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
+        #[cfg(target_os = "android")]
+        {
+            let artist = self.current().map(|t| t.artist_line()).unwrap_or_default();
+            let song = self.current().filter(|_| playing || self.buffering).map(|t| (t.title.as_str(), artist.as_str()));
+            crate::android::playing(ctx, song);
+        }
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
             if playing || self.buffering {
@@ -2093,6 +2119,22 @@ impl eframe::App for App {
             return;
         }
         let screen = ctx.content_rect();
+        self.compact = screen.width() < shell::COMPACT_W;
+        if !self.compact {
+            self.drawer_open = false;
+        }
+        // Laid out clear of what the system draws over the window's edges (Android's status
+        // and navigation bars, and the keyboard), with the app's colour behind those. On the
+        // desktop all of the window is clear, and the window's own `ui` is used.
+        let viewport = ctx.viewport_rect();
+        let mut safe = (viewport != screen).then(|| {
+            ui.painter().rect_filled(viewport, 0.0, shell::base_color(self));
+            ui.new_child(egui::UiBuilder::new().max_rect(screen))
+        });
+        let ui = match &mut safe {
+            Some(safe) => safe,
+            None => ui,
+        };
 
         self.sync_look();
         let look = self.look();
@@ -2273,8 +2315,9 @@ impl eframe::App for App {
             };
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx);
-            let side = egui::Panel::left("nav").resizable(false)
+            // A compact window's is a drawer over the page instead (below).
+            let side_w = if self.compact { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx) };
+            let side = (!self.compact).then(|| egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
@@ -2288,9 +2331,9 @@ impl eframe::App for App {
                         shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                     }
                     shell::sidebar(self, ui)
-                });
+                }));
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+            if let Some(side) = side.filter(|_| shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx))) {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
@@ -2326,8 +2369,10 @@ impl eframe::App for App {
                 }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
+            // A phone's width can't spare the margin a sidebar's edge wants.
+            let page_left = if self.compact { 8 } else { 28 };
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: page_left, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
@@ -2360,6 +2405,34 @@ impl eframe::App for App {
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
                     shell::top_bar(self, &mut row);
                 });
+            // A compact window's sidebar: a drawer slid out over the page, which dims behind
+            // it. A tap on the page, or going anywhere from the drawer, puts it away.
+            let d = theme::anim_bool(&ctx, "nav-drawer", self.compact && self.drawer_open, 0.2).min(1.0);
+            if self.compact && d > 0.001 {
+                let above_bar = screen.with_max_y(screen.bottom() - self.bar_height());
+                let w = (screen.width() * 0.82).min(300.0);
+                let r = egui::Rect::from_min_size(egui::pos2(screen.left() - w * (1.0 - d), screen.top()), egui::vec2(w, above_bar.height()));
+                let area = egui::Area::new(egui::Id::unique("nav-drawer")).order(egui::Order::Middle).constrain(false).fixed_pos(screen.min).show(&ctx, |ui| {
+                    if ui.allocate_rect(above_bar, egui::Sense::click()).clicked() {
+                        self.drawer_open = false;
+                    }
+                    ui.painter().rect_filled(above_bar, 0.0, theme::shade(0.5 * d));
+                    // Its own, so a tap between its rows isn't the page's.
+                    ui.allocate_rect(r, egui::Sense::click());
+                    ui.painter().rect_filled(r, 0.0, shell::base_color(self));
+                    if side_alpha > 0.0 {
+                        ui.painter().rect_filled(r, 0.0, theme::panel(side_alpha));
+                    }
+                    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r - egui::Margin { left: 14, right: 14, top: 16, bottom: 16 }));
+                    inner.set_clip_rect(r);
+                    let before = self.actions.len();
+                    shell::sidebar(self, &mut inner);
+                    if self.actions.len() > before {
+                        self.drawer_open = false;
+                    }
+                });
+                ctx.move_to_top(area.response.layer_id);
+            }
         }
         if let Some(r) = floating_slot {
             let mut builder = egui::UiBuilder::new().max_rect(r);
@@ -2423,6 +2496,13 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // Android: the status bar, the navigation bar and the keyboard take their room off
+        // the window's edges, which egui only learns of by itself on iOS.
+        #[cfg(target_os = "android")]
+        {
+            crate::android::safe_area(ctx, raw);
+            crate::android::keyboard(ctx, raw);
+        }
         self.zoom = ctx.zoom_factor();
         dev::dev_script(ctx, raw);
         row_drag::note_pointer(ctx, &raw.events);
@@ -2492,6 +2572,7 @@ impl eframe::App for App {
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
+        storage.set_string("data_saver", self.data_saver.key().to_owned());
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));

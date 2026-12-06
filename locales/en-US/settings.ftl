@@ -107,6 +107,11 @@ settings-fade-when-pausing = Fade when pausing
 settings-fade-when-pausing-desc = Turn the music down when you pause, and back up when you play again, over a fifth of a second. Off, it stops and starts right away.
 settings-high-quality-audio = High quality audio
 settings-high-quality-audio-desc = 256 kbps instead of 128 kbps, for accounts with YouTube Premium. Applies from the next song.
+settings-data-saver = Data saver
+settings-data-saver-desc = Songs play at about 70 kbps instead of 128, about half the data, and the next song isn't loaded ahead of time. Downloads keep their full quality. Applies from the next song.
+settings-data-saver-off = Off
+settings-data-saver-metered = On mobile data
+settings-data-saver-always = Always
 settings-output-device = Play on
 settings-output-device-desc = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to Windows' default until it's back.
 settings-output-device-desc-system = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to the system's default until it's back.
@@ -399,6 +404,8 @@ settings-autostart-tray = In the tray
 settings-autostart-failed = Couldn't change what starts with your computer: { $error }
 settings-tray-click-plays = Click the tray icon to play or pause
 settings-tray-click-plays-desc = A click on the icon plays or pauses, a moment later, instead of bringing the window back. A double-click brings it back, as does a click with nothing to play.
+# Under Close to tray on a system with no tray at all (Android).
+settings-tray-no-tray = This system has no tray.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
 settings-tray-no-gtk = The tray icon needs GTK, which couldn't start ({ $error }).
 settings-tray-no-appindicator = The tray icon needs the AppIndicator library, which isn't installed: libayatana-appindicator3-1 on Debian and Ubuntu, libayatana-appindicator-gtk3 on Fedora (on Bazzite, Silverblue and other atomic systems: rpm-ostree install libayatana-appindicator-gtk3, then restart the computer), libayatana-appindicator on Arch.

@@ -79,3 +79,7 @@ player-sleep-timer = Sleep timer
 player-sleep-off = Off
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = End of song
+
+# Android: the name of the "now playing" notification's channel, which Android shows in the
+# app's notification settings.
+player-notification-channel = Now playing

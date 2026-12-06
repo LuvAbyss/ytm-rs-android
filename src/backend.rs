@@ -1097,6 +1097,49 @@ const EARLY_VIDEO_AFTER: std::time::Duration = std::time::Duration::from_millis(
 /// A prefetch has until the song before it ends.
 const PREFETCH_SONG_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// When Data saver is on: songs play from their smallest stream (about 70 kbps instead of
+/// 130) and the next one isn't fetched ahead of time. Downloads keep their quality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataSaver {
+    Off = 0,
+    /// On a network that charges by use: mobile data, or Wi-Fi marked metered.
+    Metered = 1,
+    Always = 2,
+}
+
+impl DataSaver {
+    /// Where the system can say what a network costs.
+    pub const ALL: &[DataSaver] = if cfg!(target_os = "android") { &[DataSaver::Off, DataSaver::Metered, DataSaver::Always] } else { &[DataSaver::Off, DataSaver::Always] };
+
+    pub fn key(self) -> &'static str {
+        match self {
+            DataSaver::Off => "off",
+            DataSaver::Metered => "metered",
+            DataSaver::Always => "always",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL.iter().copied().find(|d| d.key() == key).unwrap_or(DataSaver::Off)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DataSaver::Off => crate::tr!("settings-data-saver-off"),
+            DataSaver::Metered => crate::tr!("settings-data-saver-metered"),
+            DataSaver::Always => crate::tr!("settings-data-saver-always"),
+        }
+    }
+}
+
+/// Whether the network in use charges by use. Only Android says; elsewhere it's never.
+fn metered() -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android::metered();
+    #[cfg(not(target_os = "android"))]
+    false
+}
+
 #[derive(Clone)]
 pub struct Backend {
     rt: Arc<Runtime>,
@@ -1122,6 +1165,8 @@ pub struct Backend {
     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
     hq: Arc<std::sync::atomic::AtomicBool>,
     backup_stream: Arc<std::sync::atomic::AtomicBool>,
+    /// When Data saver is on (a `DataSaver`, as its number).
+    data_saver: Arc<std::sync::atomic::AtomicU8>,
     /// Explicit songs are hidden: a music video's song version has to be clean.
     clean: Arc<std::sync::atomic::AtomicBool>,
     /// The visionOS player's file URLs were refused past 1 MiB this session (YouTube
@@ -1160,7 +1205,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), data_saver: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -2005,6 +2050,10 @@ impl Backend {
     /// Open the next song's stream ahead of time, once the playing one has downloaded.
     /// `song_of`: the music video it stands for, whose song version is what will play.
     async fn prefetch(&self, video_id: String, song_of: Option<Track>) -> anyhow::Result<()> {
+        // A song fetched ahead is a whole song's data spent on one that may be skipped.
+        if self.saving_data() {
+            return Ok(());
+        }
         // For the play it was asked during: a skip in the meantime makes it moot, and so
         // does a later prefetch (the queue changed: another song is next now).
         static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -2859,8 +2908,10 @@ impl Backend {
     /// waits for the solver it needs. Playback takes Opus where there is one (Premium's
     /// 774 at ~256 kbps, else 251); a download takes the format it's saved in.
     async fn resolve(&self, video_id: &str, want: Want) -> anyhow::Result<(Source, ResolvedStream)> {
-        let best = want != Want::Play;
-        let hq = best || self.hq.load(Ordering::Relaxed);
+        let best = matches!(want, Want::Aac | Want::Opus);
+        // Data saver: the smallest stream, and not Premium's large one. Downloads keep theirs.
+        let want = if want == Want::Play && self.saving_data() { Want::Saver } else { want };
+        let hq = best || (want == Want::Play && self.hq.load(Ordering::Relaxed));
         if best
             && !self.jsc.ready()
             && let Some(session) = self.api.account()
@@ -3151,6 +3202,20 @@ impl Backend {
 
     pub fn set_high_quality(&self, on: bool) {
         self.hq.store(on, Ordering::Relaxed);
+    }
+
+    pub fn set_data_saver(&self, when: DataSaver) {
+        self.data_saver.store(when as u8, Ordering::Relaxed);
+    }
+
+    /// Whether to save data now: always, or on a network that charges by use (mobile data,
+    /// a hotspot marked metered), as the setting says.
+    fn saving_data(&self) -> bool {
+        match self.data_saver.load(Ordering::Relaxed) {
+            x if x == DataSaver::Always as u8 => true,
+            x if x == DataSaver::Metered as u8 => metered(),
+            _ => false,
+        }
     }
 
     pub fn set_backup_stream(&self, on: bool) {

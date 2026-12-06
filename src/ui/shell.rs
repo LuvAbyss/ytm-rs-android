@@ -267,7 +267,13 @@ pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Ove
 /// The ☰ button at the top of the sidebar: collapses it to an icon rail and back.
 fn menu_button(app: &mut App, ui: &mut Ui) {
     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
-    let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
+    let label = if app.compact {
+        if app.drawer_open { crate::tr!("settings-collapse-sidebar") } else { crate::tr!("nav-expand-sidebar") }
+    } else if is_rail(app) {
+        crate::tr!("nav-expand-sidebar")
+    } else {
+        crate::tr!("settings-collapse-sidebar")
+    };
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
@@ -277,7 +283,11 @@ fn menu_button(app: &mut App, ui: &mut Ui) {
         ui.painter().line_segment([pos2(r.center().x - 8.0, y), pos2(r.center().x + 8.0, y)], egui::Stroke::new(1.8, color));
     }
     if resp.clicked() {
-        app.sidebar_collapsed = !app.sidebar_collapsed;
+        if app.compact {
+            app.drawer_open = !app.drawer_open;
+        } else {
+            app.sidebar_collapsed = !app.sidebar_collapsed;
+        }
     }
 }
 
@@ -354,6 +364,18 @@ const PIN_TILT: f32 = 45.0;
 
 /// The expanded sidebar's width where the theme sets none and it was never dragged (points).
 pub const SIDEBAR_W: f32 = 236.0;
+
+/// Narrower than this (points), the window is a phone's held upright: the sidebar becomes
+/// a drawer, and the top bar and the player bar keep only what fits (see `App::compact`).
+pub const COMPACT_W: f32 = 600.0;
+
+/// Whether the window is that narrow, for what's drawn without the app at hand.
+pub fn is_compact(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() < COMPACT_W
+}
+
+/// The player bar's height in a compact window: the song on one row, the transport under it.
+pub const COMPACT_BAR_H: f32 = 124.0;
 
 /// The least the player bar's title gets before the thumbs-down makes way for it.
 const MIN_TITLE_W: f32 = 80.0;
@@ -444,7 +466,8 @@ pub fn rail_w(app: &App) -> f32 {
 /// Whether the sidebar shows as a rail: the listener's choice, turned around in a theme
 /// that starts as one, so the same button opens and closes it either way.
 pub fn is_rail(app: &App) -> bool {
-    app.sidebar_collapsed != app.look().app.nav_item.rail
+    // The drawer is the whole sidebar: a rail would leave it half empty.
+    !app.compact && app.sidebar_collapsed != app.look().app.nav_item.rail
 }
 
 /// How collapsed the sidebar is, 0 (full) to 1 (icon rail), eased over the toggle.
@@ -1033,7 +1056,12 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if gap > 0.0 {
             ui.add_space(gap);
         }
-        if logo_in_bar(tb, is_rail(app), ui.available_width()) {
+        // A phone held upright: the drawer's button, then the box. Back is the system's
+        // gesture there, and the drawer's entry for the page reloads it.
+        if app.compact {
+            menu_button(app, ui);
+            ui.add_space(4.0);
+        } else if logo_in_bar(tb, is_rail(app), ui.available_width()) {
             ui.add_space(6.0);
             let accent = app.accent_color();
             let text_r = ui.allocate_ui_with_layout(vec2(136.0, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
@@ -1043,21 +1071,23 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             }
             ui.add_space(10.0);
         }
-        if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
-            app.nav_back(ui.ctx());
+        if !app.compact {
+            if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
+                app.nav_back(ui.ctx());
+            }
+            if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+                app.nav_forward();
+            }
+            if refresh_button(ui).clicked() {
+                app.refresh();
+            }
+            ui.add_space(12.0);
         }
-        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
-            app.nav_forward();
-        }
-        if refresh_button(ui).clicked() {
-            app.refresh();
-        }
-        ui.add_space(12.0);
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
         let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
-        let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
+        let narrowest = if super::titlebar::custom() || app.compact { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
         let (lead, width) = search_box_layout(
             ui.max_rect().x_range(),
@@ -1710,6 +1740,103 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 /// How far above the player bar's progress line, along its top edge, a press still grabs it.
 const SEEK_LIP: f32 = 6.0;
 
+/// The player bar in a compact window: the progress line along its top, the song on a row
+/// of its own, and under it shuffle, previous, play/pause, next and repeat. The rest is a
+/// tap away in Now playing, which a tap on the song opens as on the full bar.
+fn compact_player_bar(app: &mut App, ui: &mut Ui, full: Rect, now: f64) {
+    let status = app.audio.status.clone();
+    let track = app.current().cloned();
+    let playing = app.playing();
+    let total = status.duration().map(|d| d.as_secs_f32()).or(track.as_ref().and_then(|t| t.duration).map(|d| d as f32)).unwrap_or(0.0);
+    let pos = app.seek_drag.unwrap_or(status.position_smooth().as_secs_f32()).min(total.max(0.0));
+    let accent = app.accent_color();
+
+    // A thin line, grabbed anywhere along a strip a finger can find.
+    let line = Rect::from_min_size(full.min, vec2(full.width(), 3.0));
+    let resp = ui.interact(Rect::from_min_size(full.min, vec2(full.width(), 16.0)), ui.scope_id().with("compact-progress"), Sense::click_and_drag());
+    resp.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
+    ui.painter().rect_filled(line, 0.0, theme::glass(0.15));
+    let frac = if total > 0.0 { pos / total } else { 0.0 };
+    ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * frac, line.height())), 0.0, accent);
+    if total > 0.0
+        && let Some(p) = resp.interact_pointer_pos()
+    {
+        let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
+        if resp.dragged() {
+            app.seek_drag = Some(t);
+        }
+        if resp.drag_stopped() || resp.clicked() {
+            app.seek_drag = None;
+            app.actions.push(Action::Seek(t));
+        }
+    }
+
+    const PAD: f32 = 12.0;
+    const ART: f32 = 48.0;
+    // The song's row, then the transport's.
+    let song_y = full.top() + 12.0 + ART / 2.0;
+    let cy = song_y + ART / 2.0 + 32.0;
+    if let Some(t) = &track {
+        let art = Rect::from_min_size(pos2(full.left() + PAD, song_y - ART / 2.0), Vec2::splat(ART));
+        paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0);
+        let x = art.right() + 12.0;
+        let w = (full.right() - PAD - x).max(10.0);
+        widgets::title_at_elided(ui, pos2(x, song_y - 19.0), &t.title, t.explicit, theme::semibold(15.0), theme::text(), w);
+        widgets::text_at_elided(ui, pos2(x, song_y + 2.0), &t.artist_line(), theme::regular(13.0), theme::text_dim(), w);
+    }
+
+    // Spread evenly across the bar, as wide as a phone allows, play/pause in the middle.
+    let step = ((full.width() - 2.0 * PAD) / 5.0).min(72.0);
+    let play_c = pos2(full.center().x, cy);
+    let side_button = |ui: &mut Ui, slot: f32, glyph: char, name: &str, active: bool| -> bool {
+        let c = play_c + vec2(slot * step, 0.0);
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(c, Vec2::splat(40.0))));
+        let clicked = icon_button(&mut b, glyph, if matches!(glyph, icon::SKIP_BACK | icon::SKIP_FORWARD) { 22.0 } else { 18.0 }, name, active).clicked();
+        if active {
+            ui.painter().circle_filled(pos2(c.x, c.y + 18.0), 2.0, accent);
+        }
+        clicked
+    };
+    if side_button(ui, -2.0, icon::SHUFFLE, crate::tr!("ui-shuffle"), app.queue.shuffled()) {
+        app.toggle_shuffle();
+    }
+    if side_button(ui, -1.0, icon::SKIP_BACK, crate::tr!("ui-previous"), false) {
+        app.prev();
+    }
+    if side_button(ui, 1.0, icon::SKIP_FORWARD, crate::tr!("ui-next"), false) {
+        app.next();
+    }
+    let (rep_icon, rep_on) = match app.queue.repeat {
+        Repeat::Off => (icon::REPEAT, false),
+        Repeat::All => (icon::REPEAT, true),
+        Repeat::One => (icon::REPEAT_1, true),
+    };
+    if side_button(ui, 2.0, rep_icon, crate::tr!("ui-repeat"), rep_on) {
+        app.queue.repeat = app.queue.repeat.next();
+    }
+
+    let pr = Rect::from_center_size(play_c, Vec2::splat(44.0));
+    let presp = named(ui.interact(pr, ui.scope_id().with("compact-play"), Sense::click()), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let scale = if presp.is_pointer_button_down_on() { 0.92 } else { 1.0 };
+    ui.painter().circle_filled(play_c, 20.0 * scale, theme::text());
+    let glyph = theme::on_text();
+    if app.buffering {
+        let a = now as f32 * 6.0;
+        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(
+            (0..20).map(|i| play_c + vec2((a + i as f32 * 0.22).cos(), (a + i as f32 * 0.22).sin()) * 8.0).collect(),
+            egui::epaint::PathStroke::new(2.5, glyph),
+        )));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    } else if playing {
+        widgets::pause_bars(ui, play_c, 7.0, glyph);
+    } else {
+        widgets::play_triangle(ui, play_c, 7.5, glyph);
+    }
+    if presp.clicked() {
+        app.toggle();
+    }
+}
+
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
@@ -1719,6 +1846,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     // A finger swiping up the bar opens it too, and down closes it.
     super::bar_swipe::swipe(app, ui.ctx(), full, "bar", None);
+    if app.compact {
+        return compact_player_bar(app, ui, full, now);
+    }
     // A floating bar is rounded: keep the progress line clear of its corners.
     let look = app.look();
     let inset = if look.chrome.player_bar == crate::preset::PlayerBar::Floating { look.chrome.bar_radius.min(full.height() / 2.0) } else { 0.0 };

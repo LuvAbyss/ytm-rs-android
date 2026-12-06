@@ -3,6 +3,7 @@
 //! on: a Core Audio tap, likewise through cpal. Linux: the default output's monitor, from
 //! `parec`.
 
+#[cfg_attr(not(any(windows, target_os = "macos", target_os = "linux")), allow(unused_imports))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 

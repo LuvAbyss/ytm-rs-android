@@ -698,6 +698,20 @@ impl App {
                 self.np_open = false;
             }
         }
+        // Android's Back, the gesture or the button: what's in front goes, else the page before.
+        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) && !self.mini.busy() && !dialog_open {
+            if self.drawer_open {
+                self.drawer_open = false;
+            } else if self.fullscreen {
+                self.set_fullscreen(ctx, false);
+            } else if self.settings_open && !self.np_open {
+                self.settings_open = false;
+            } else if self.np_open {
+                self.np_open = false;
+            } else {
+                self.nav_back(ctx);
+            }
+        }
         if vol_up || vol_down {
             self.nudge_volume(vol_up);
         }

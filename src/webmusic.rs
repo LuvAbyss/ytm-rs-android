@@ -495,11 +495,13 @@ fn feed_of(resp: &Value) -> anyhow::Result<Option<Feed>> {
 /// (AAC-LC, ~256 kbps); 251 and 140 are the ~128 kbps pair. Opus sounds better at the
 /// same bitrate, but 256 kbps of either beats 128 of the other, to play. A download
 /// takes the format it's saved in first: AAC only for an .m4a, Opus first for an .opus.
+/// Data saver takes the smallest Opus (250, ~70 kbps; 249, ~50).
 fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
     let itags: &[u64] = match want {
         Want::Play => &[774, 141, 251, 140, 139],
         Want::Aac => &[141, 140, 139],
         Want::Opus => &[774, 251, 141, 140, 139],
+        Want::Saver => &[250, 249, 251, 140, 139],
     };
     itags.iter().find_map(|itag| crate::innertube::audio_format(formats, *itag))
 }

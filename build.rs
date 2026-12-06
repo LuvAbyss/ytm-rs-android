@@ -4,6 +4,9 @@ fn main() {
     theme_covers();
     theme_presets();
     lastfm_key();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        android_dex();
+    }
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on
     // older macOS, which it checks before tapping.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
@@ -55,6 +58,66 @@ fn lastfm_key() {
         format!("Some((&{masked:?}, &{pad:?}))")
     };
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("lastfm_key.rs"), out).unwrap();
+}
+
+// The Android app's Java (android/java: the sign-in window), compiled to a dex file that
+// login.rs loads at run time: a NativeActivity app has no Java of its own. Needs a JDK
+// (JAVA_HOME, else javac on PATH) and the Android SDK (ANDROID_HOME) with build-tools and
+// a platform.
+fn android_dex() {
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let src = manifest.join("android/java");
+    println!("cargo:rerun-if-changed={}", src.display());
+    println!("cargo:rerun-if-env-changed=JAVA_HOME");
+    println!("cargo:rerun-if-env-changed=ANDROID_HOME");
+    let sdk = PathBuf::from(std::env::var("ANDROID_HOME").or_else(|_| std::env::var("ANDROID_SDK_ROOT")).expect("ANDROID_HOME must point at the Android SDK"));
+    // The newest of each the SDK has.
+    let newest = |dir: &Path| std::fs::read_dir(dir).ok().into_iter().flatten().filter_map(|e| e.ok()).map(|e| e.path()).max().unwrap_or_else(|| panic!("nothing in {}", dir.display()));
+    let platform = std::fs::read_dir(sdk.join("platforms"))
+        .expect("an Android platform in the SDK")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.join("android.jar").exists())
+        .max_by_key(|p| p.file_name().and_then(|n| n.to_str()).and_then(|n| n.trim_start_matches("android-").split('.').next()?.parse::<u32>().ok()).unwrap_or(0))
+        .expect("an Android platform with android.jar");
+    let android_jar = platform.join("android.jar");
+    let build_tools = newest(&sdk.join("build-tools"));
+    let exe = |name: &str| if cfg!(windows) { format!("{name}.bat") } else { name.to_owned() };
+    let javac = std::env::var("JAVA_HOME").map_or(PathBuf::from("javac"), |j| Path::new(&j).join("bin").join(if cfg!(windows) { "javac.exe" } else { "javac" }));
+
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let classes = out.join("java-classes");
+    let _ = std::fs::remove_dir_all(&classes);
+    std::fs::create_dir_all(&classes).unwrap();
+    let mut sources = Vec::new();
+    let mut dirs = vec![src];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()) {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "java") {
+                sources.push(p);
+            }
+        }
+    }
+    let ok = Command::new(&javac).args(["--release", "11", "-nowarn", "-classpath"]).arg(&android_jar).arg("-d").arg(&classes).args(&sources).status().expect("javac (set JAVA_HOME)").success();
+    assert!(ok, "javac failed");
+    let mut class_files = Vec::new();
+    let mut dirs = vec![classes.clone()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(&d).unwrap().filter_map(|e| e.ok()) {
+            let p = e.path();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|x| x == "class") {
+                class_files.push(p);
+            }
+        }
+    }
+    let ok = Command::new(build_tools.join(exe("d8"))).args(["--release", "--min-api", "26", "--lib"]).arg(&android_jar).arg("--output").arg(&out).args(&class_files).status().expect("d8 from the SDK's build-tools").success();
+    assert!(ok, "d8 failed");
 }
 
 // Embed every theme (assets/themes/presets/<id>.json) as a table of id and text.

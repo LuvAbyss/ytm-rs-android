@@ -102,6 +102,11 @@ static STATE: LazyLock<RwLock<State>> =
 
 /// Music\ytm-rs.
 pub fn default_folder() -> PathBuf {
+    // Android: the app's own folder in shared storage, which needs no permission.
+    #[cfg(target_os = "android")]
+    if let Some(dir) = crate::android_external_dir() {
+        return dir.join("Music");
+    }
     let base = directories::UserDirs::new()
         .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
         .unwrap_or_else(|| PathBuf::from("."));
@@ -393,7 +398,12 @@ fn retime_settled(video_id: &str, wait: impl FnOnce()) -> bool {
 pub fn pick_folder(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
-        if let Some(dir) = rfd::FileDialog::new().set_title(crate::tr!("settings-download-folder")).set_directory(folder()).pick_folder() {
+        #[cfg(not(target_os = "android"))]
+        let dir = rfd::FileDialog::new().set_title(crate::tr!("settings-download-folder")).set_directory(folder()).pick_folder();
+        // Android: no folder picker yet; downloads stay in the app's folder.
+        #[cfg(target_os = "android")]
+        let dir: Option<PathBuf> = None;
+        if let Some(dir) = dir {
             set_folder(dir);
             ctx.request_repaint();
         }

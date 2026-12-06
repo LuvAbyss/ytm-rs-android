@@ -11,13 +11,20 @@
 //!
 //! The menu shows the song and has play/pause, next and previous, which do what the
 //! media keys do, and Recognize song.
+//!
+//! Android has no tray: the setting turns itself off there.
 
-use std::sync::{Mutex, Once};
+use std::sync::Mutex;
+#[cfg(not(target_os = "android"))]
+use std::sync::Once;
 
+#[cfg(not(target_os = "android"))]
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+#[cfg(not(target_os = "android"))]
 use tray_icon::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub enum Cmd {
     /// A left click on the icon: brings the window back, or plays/pauses if the setting says
     /// so. A double-click is two of these (on Windows, its own event between them is ignored).
@@ -57,7 +64,7 @@ impl std::fmt::Display for Unsupported {
 impl std::error::Error for Unsupported {}
 
 pub struct Tray {
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     icon: Icon,
     /// What the "Show"/"Hide" item says now: true for "Hide".
     shown: bool,
@@ -73,6 +80,7 @@ struct Now {
 }
 
 /// The icon and the menu items that change.
+#[cfg(not(target_os = "android"))]
 struct Icon {
     icon: TrayIcon,
     song: MenuItem,
@@ -83,7 +91,13 @@ struct Icon {
 }
 
 impl Tray {
+    #[cfg(target_os = "android")]
+    pub fn new(_icon: &crate::appicon::Variant, _wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
+        Err(Unsupported(crate::tr!("settings-tray-no-tray").to_owned()).into())
+    }
+
     /// `wake` is called (from the UI thread's message loop) after each click.
+    #[cfg(not(target_os = "android"))]
     pub fn new(icon: &crate::appicon::Variant, wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
         // The handlers are process-wide and can only be set once.
         static HANDLERS: Once = Once::new();
@@ -121,7 +135,7 @@ impl Tray {
             return;
         }
         self.shown = shown;
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         self.icon.set_shown(shown);
         #[cfg(target_os = "linux")]
         gtk_thread::set_shown(shown);
@@ -135,13 +149,14 @@ impl Tray {
             return;
         }
         self.now = now.clone();
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "android")))]
         self.icon.set_now(&now);
         #[cfg(target_os = "linux")]
         gtk_thread::set_now(now);
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl Icon {
     fn set_shown(&self, shown: bool) {
         self.toggle.set_text(if shown { crate::tr!("window-tray-hide") } else { crate::tr!("window-tray-show") });
@@ -160,6 +175,7 @@ impl Icon {
 
 /// "YT Music", with the song under it. Windows cuts a tooltip off at 127 characters
 /// (UTF-16 ones), so a long one ends in "…" there instead.
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn tooltip(song: Option<&str>) -> String {
     let Some(song) = song else { return "YT Music".to_owned() };
     cut(&format!("YT Music\n{song}"), 127, |g| g.encode_utf16().count())
@@ -167,6 +183,7 @@ fn tooltip(song: Option<&str>) -> String {
 
 /// The song line at the top of the menu. The menu is as wide as its widest item, so a
 /// long title would stretch it across the screen; past 60 letters it ends in "…".
+#[cfg_attr(target_os = "android", allow(dead_code))]
 fn menu_song(song: &str) -> String {
     cut(song, 60, |_| 1)
 }
@@ -201,6 +218,7 @@ impl Drop for Tray {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn build(png: image::RgbaImage) -> anyhow::Result<Icon> {
     let song = MenuItem::with_id("song", crate::tr!("player-nothing-playing"), false, None);
     let play = MenuItem::with_id("play", crate::tr!("ui-play"), false, None);
@@ -365,6 +383,7 @@ mod gtk_thread {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn push(cmd: Cmd, wake: &impl Fn()) {
     PENDING.lock().unwrap().push(cmd);
     wake();

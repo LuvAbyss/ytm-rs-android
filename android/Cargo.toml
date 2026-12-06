@@ -1,0 +1,59 @@
+[package]
+name = "ytm-rs-android"
+version = "0.4.1"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "ytm-rs as an Android app"
+publish = false
+
+# The app's native library, which Android's NativeActivity loads.
+[lib]
+name = "ytm_rs_android"
+crate-type = ["cdylib"]
+
+[dependencies]
+ytm-rs = { path = ".." }
+
+[package.metadata.android]
+package = "io.github.grapedjuice.ytmrs"
+apk_name = "ytm-rs"
+build_targets = ["aarch64-linux-android"]
+# Debug builds are signed with the SDK's debug key. Release builds take theirs from
+# CARGO_APK_RELEASE_KEYSTORE and CARGO_APK_RELEASE_KEYSTORE_PASSWORD (never commit a key).
+strip = "strip"
+# The launcher icon (res/mipmap-*), drawn from assets/icon/icon.png.
+resources = "res"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WAKE_LOCK"
+
+# Whether the network charges by use, for Data saver's "On mobile data".
+[[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_NETWORK_STATE"
+
+# The playback service, which keeps the music going with the screen off (its <service> is
+# added by build-apk.sh), and its notification.
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.POST_NOTIFICATIONS"
+
+[package.metadata.android.application]
+label = "YT Music"
+icon = "@mipmap/ic_launcher"
+
+[package.metadata.android.application.activity]
+config_changes = "orientation|screenSize|screenLayout|keyboardHidden|keyboard|uiMode|density"
+launch_mode = "singleTask"
+orientation = "unspecified"

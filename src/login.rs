@@ -7,13 +7,20 @@
 //! The window runs in a child process (`ytm-rs --login <dir>`): tao and winit crash
 //! when both pump windows in one process (STATUS_FATAL_USER_CALLBACK_EXCEPTION), and a
 //! separate process also returns all webview memory to the OS once sign-in ends.
+//!
+//! On Android the page opens in a WebView over the app instead (see `spawn` there).
 
 use std::path::PathBuf;
 
+#[cfg(not(target_os = "android"))]
 use tao::event::{Event, WindowEvent};
+#[cfg(not(target_os = "android"))]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(not(target_os = "android"))]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(not(target_os = "android"))]
 use tao::window::WindowBuilder;
+#[cfg(not(target_os = "android"))]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 /// Which sign-in.
@@ -25,6 +32,7 @@ pub enum Site {
     Spotify,
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 impl Site {
     fn flag(self) -> &'static str {
         match self {
@@ -79,7 +87,31 @@ const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWe
 pub const FLAG: &str = "--login";
 pub const SPOTIFY_FLAG: &str = "--login-spotify";
 
+/// Android: the sign-in page in a WebView over the app (android/java/.../SignIn.java), its
+/// cookies coming back the same way; `done` is called exactly once.
+#[cfg(target_os = "android")]
+pub fn spawn(site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
+    std::thread::Builder::new()
+        .name("login".into())
+        .spawn(move || {
+            done(match crate::android::sign_in(site.start(), site.home(), site.session_cookie()) {
+                Err(e) => Outcome::Failed(format!("could not open the sign-in window: {e:#}")),
+                Ok(line) => match line.strip_prefix("cookie ") {
+                    Some(header) => Outcome::Cookie(match site {
+                        Site::Google => header.to_owned(),
+                        // Spotify: the one cookie's value, as the desktop's window gives it.
+                        Site::Spotify => header.split(';').find_map(|c| c.trim().strip_prefix("sp_dc=")).unwrap_or_default().to_owned(),
+                    }),
+                    None if line == "cancelled" => Outcome::Cancelled,
+                    None => Outcome::Failed(line.strip_prefix("failed ").unwrap_or(&line).to_owned()),
+                },
+            })
+        })
+        .expect("spawn login thread");
+}
+
 /// Show the sign-in window in a child process; `done` is called exactly once.
+#[cfg(not(target_os = "android"))]
 pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
     std::thread::Builder::new()
         .name("login".into())
@@ -118,6 +150,7 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
 /// For a webview window's process. WebKitGTK's DMA-BUF renderer draws nothing at all
 /// with NVIDIA's own driver on many cards, so the window stays blank: there it draws
 /// the older way. `WEBKIT_DISABLE_DMABUF_RENDERER=0` keeps it.
+#[cfg(not(target_os = "android"))]
 pub fn webkit_env(cmd: &mut std::process::Command) {
     const VAR: &str = "WEBKIT_DISABLE_DMABUF_RENDERER";
     if cfg!(target_os = "linux") && std::env::var_os(VAR).is_none() && std::path::Path::new("/proc/driver/nvidia/version").exists() {
@@ -126,6 +159,7 @@ pub fn webkit_env(cmd: &mut std::process::Command) {
 }
 
 /// Entry point of the child process: run the window and report on stdout.
+#[cfg(not(target_os = "android"))]
 pub fn child_main(site: Site, profile_dir: PathBuf) {
     match run(site, profile_dir) {
         Ok(Outcome::Cookie(c)) => println!("cookie {c}"),
@@ -138,6 +172,7 @@ pub fn child_main(site: Site, profile_dir: PathBuf) {
 /// Put the webview in its window. On Linux it goes in the GTK box tao made for it:
 /// wry's plain `build` only works with an X11 window that already exists, and these
 /// start hidden (and Wayland has no such window at all).
+#[cfg(not(target_os = "android"))]
 pub fn build_in<'a>(builder: WebViewBuilder<'a>, window: &'a tao::window::Window) -> wry::Result<wry::WebView> {
     #[cfg(target_os = "linux")]
     {
@@ -150,7 +185,7 @@ pub fn build_in<'a>(builder: WebViewBuilder<'a>, window: &'a tao::window::Window
 }
 
 /// The cookies the browser would send to `url`.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "android")))]
 fn cookies_for(webview: &wry::WebView, url: &str) -> wry::Result<Vec<wry::cookie::Cookie<'static>>> {
     webview.cookies_for_url(url)
 }
@@ -207,6 +242,7 @@ fn store_id(profile_dir: &std::path::Path) -> [u8; 16] {
     id
 }
 
+#[cfg(not(target_os = "android"))]
 fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
     let mut event_loop = EventLoopBuilder::<()>::with_user_event().build();
 

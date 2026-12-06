@@ -24,6 +24,9 @@ pub enum Want {
     Aac,
     /// A download saved as .opus: Opus first, AAC where the song has none.
     Opus,
+    /// To play with Data saver on: the smallest Opus there is that still sounds like music
+    /// (250, ~70 kbps; then 249, ~50), else the usual ones.
+    Saver,
 }
 
 pub struct Stream {
@@ -116,7 +119,11 @@ pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, v
 fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> anyhow::Result<Stream> {
     // Opus in WebM (251) when it's wanted; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let itags: &[u64] = if want == Want::Aac { &[140, 139] } else { &[251, 140, 139] };
+    let itags: &[u64] = match want {
+        Want::Aac => &[140, 139],
+        Want::Saver => &[250, 249, 251, 140, 139],
+        Want::Play | Want::Opus => &[251, 140, 139],
+    };
     itags
         .iter()
         .find_map(|itag| {
@@ -127,7 +134,7 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
                 size: f["contentLength"].as_str()?.parse().ok()?,
                 duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
                 loudness_db: loudness(resp, f),
-                opus: *itag == 251,
+                opus: matches!(*itag, 249..=251),
             })
         })
         .ok_or_else(|| anyhow::anyhow!("no audio stream in {client_label} player response"))
@@ -402,5 +409,19 @@ mod tests {
         assert_eq!((opus.url.as_str(), opus.size, opus.opus), ("https://a/251", 2_200_000, true));
         let aac = pick_audio(&resp, "seTbuUPzwFw", Want::Aac, "iOS Producer").unwrap();
         assert_eq!((aac.url.as_str(), aac.size, aac.opus), ("https://a/139", 1_126_625, false));
+    }
+
+    #[test]
+    fn data_saver_takes_the_smallest_opus() {
+        let format = |itag: u64| json!({"itag": itag, "url": format!("https://a/{itag}"), "contentLength": "1000", "approxDurationMs": "182000"});
+        let resp = |itags: &[u64]| json!({"streamingData": {"adaptiveFormats": itags.iter().map(|i| format(*i)).collect::<Vec<_>>()}});
+        let url = |itags: &[u64], want| pick_audio(&resp(itags), "x", want, "visionOS").unwrap();
+        let saved = url(&[140, 249, 250, 251], Want::Saver);
+        assert_eq!((saved.url.as_str(), saved.opus), ("https://a/250", true));
+        assert_eq!(url(&[140, 249, 251], Want::Saver).url, "https://a/249");
+        // Without the small ones, the usual stream still plays.
+        assert_eq!(url(&[140, 251], Want::Saver).url, "https://a/251");
+        // Playing without it keeps the usual one.
+        assert_eq!(url(&[140, 249, 250, 251], Want::Play).url, "https://a/251");
     }
 }

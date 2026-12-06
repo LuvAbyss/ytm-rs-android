@@ -383,7 +383,11 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         (edit.id, chosen, run.and_then(|i| list.into_iter().nth(i)))
     });
     // Screen readers hear the row picked with the arrows, while the text box keeps the focus.
+    // Android: no AccessKit with NativeActivity.
     let (edit, chosen, run) = modal.inner;
+    #[cfg(target_os = "android")]
+    let _ = (edit, chosen);
+    #[cfg(not(target_os = "android"))]
     ctx.accesskit_node_builder(edit, |node| {
         node.set_label(crate::tr!("palette-title"));
         if let Some(row) = chosen {

@@ -579,8 +579,12 @@ impl<T: 'static> EventLoop<T> {
                     // a wake up here so we can ignore the wake up if there are no events/requests.
                     // We also ignore wake ups while suspended.
                     self.pending_redraw |= self.redraw_flag.get_and_reset();
-                    if !self.running
-                        || (!self.pending_redraw && !self.user_events_receiver.has_incoming())
+                    // ytm-rs: but not a user event while suspended. The app runs without a
+                    // window (the screen off), and one is how it hears of a press of the
+                    // media notification's or a headset's buttons: ignored, it waited for
+                    // the screen to come back on.
+                    if !self.user_events_receiver.has_incoming()
+                        && (!self.running || !self.pending_redraw)
                     {
                         return;
                     }

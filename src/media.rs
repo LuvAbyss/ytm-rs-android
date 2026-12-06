@@ -1,4 +1,5 @@
-//! OS media integration (Windows SMTC / MPRIS / macOS Now Playing) via souvlaki,
+//! OS media integration (Windows SMTC / MPRIS / macOS Now Playing) via souvlaki, and
+//! Android's media session through android.rs,
 //! plus the previous / play-pause / next buttons on the Windows taskbar thumbnail.
 
 #[cfg(windows)]
@@ -9,7 +10,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+#[cfg(target_os = "android")]
+use crate::android::MediaControls;
+#[cfg(not(target_os = "android"))]
+use souvlaki::MediaControls;
+use souvlaki::{LoopStatus, MediaControlEvent, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
 
 use crate::ui::Repeat;
 

@@ -251,6 +251,7 @@ fn apply_with(b: reqwest::ClientBuilder, s: &Setting) -> reqwest::ClientBuilder 
 
 /// Hand the active setting to a child process (the sign-in windows). A proxy the
 /// webview can't use itself goes through the local relay instead.
+#[cfg(not(target_os = "android"))]
 pub fn pass_to(cmd: &mut std::process::Command) {
     let v = match (active(), RELAY.get()) {
         (Setting::Off, _) => "off".to_owned(),
@@ -342,6 +343,7 @@ async fn relay_one(client: &mut TcpStream) -> anyhow::Result<()> {
 /// authenticated proxy asks for it in the window.) WebKitGTK goes by the desktop's
 /// proxy settings, which outside GNOME and KDE are usually none: it's told whichever
 /// proxy is in effect. `unbound`: no device-bound sessions (see `login::run`).
+#[cfg(not(target_os = "android"))]
 pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder<'_> {
     #[cfg(windows)]
     {
