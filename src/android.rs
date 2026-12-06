@@ -183,6 +183,21 @@ pub fn safe_area(ctx: &egui::Context, raw_input: &mut egui::RawInput) {
     raw_input.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 { left, right, top, bottom }));
 }
 
+/// How far the layout moves from its place, at most, in points.
+pub const SHIFT: f32 = 2.0;
+
+/// Where the layout sits this minute, against an OLED screen's burn-in: its top bar,
+/// player bar and icons would otherwise light the same pixels for hours. It steps around
+/// a 3×3 grid of `SHIFT` points, once a minute, too little and too seldom to notice.
+pub fn pixel_shift(ctx: &egui::Context) -> egui::Vec2 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let minute = now.as_secs() / 60;
+    // Even an idle app draws once, to step on.
+    ctx.request_repaint_after(Duration::from_secs(60 - now.as_secs() % 60));
+    let step = (minute % 9) as i32;
+    egui::vec2((step % 3 - 1) as f32, (step / 3 - 1) as f32) * SHIFT
+}
+
 /// Whether the network in use charges by use, as Android says: mobile data, or Wi-Fi the
 /// user marked metered. Asked at most every few seconds; false when it can't tell.
 pub fn metered() -> bool {

@@ -2129,6 +2129,9 @@ impl eframe::App for App {
         let viewport = ctx.viewport_rect();
         let mut safe = (viewport != screen).then(|| {
             ui.painter().rect_filled(viewport, 0.0, shell::base_color(self));
+            // On a phone the layout also moves a little now and then: see `pixel_shift`.
+            #[cfg(target_os = "android")]
+            let screen = screen.shrink(crate::android::SHIFT).translate(crate::android::pixel_shift(&ctx));
             ui.new_child(egui::UiBuilder::new().max_rect(screen))
         });
         let ui = match &mut safe {
