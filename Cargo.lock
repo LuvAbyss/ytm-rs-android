@@ -8456,7 +8456,7 @@ dependencies = [
 
 [[package]]
 name = "ytm-rs-android"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "ytm-rs",
 ]
